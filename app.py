@@ -144,23 +144,58 @@ CROP_TRANSLATIONS = {
 def translate_crop(crop_key, lang):
     return CROP_TRANSLATIONS.get(crop_key.lower(), {}).get(lang, crop_key.capitalize())
 
-# --- Resilient Gemini Caller with Automatic Fallback (Fixes 503 Spikes) ---
-def ask_gemini_with_fallback(api_key, prompt):
+# --- Smart Gemini Caller: Auto-Detects Active Models + Offline Backup ---
+def ask_gemini_with_fallback(api_key, prompt, lang="English"):
     client = genai.Client(api_key=api_key)
-    fallback_models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-    last_err = None
-    for model_id in fallback_models:
-        for attempt in range(2):
-            try:
-                res = client.models.generate_content(model=model_id, contents=prompt)
+
+    candidate_models = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
+    try:
+        live_models = [
+            m.name.replace("models/", "")
+            for m in client.models.list()
+            if "flash" in m.name.lower() and "image" not in m.name.lower()
+        ]
+        for lm in live_models:
+            if lm not in candidate_models:
+                candidate_models.insert(0, lm)
+    except Exception:
+        pass
+
+    for model_id in candidate_models[:4]:
+        try:
+            res = client.models.generate_content(model=model_id, contents=prompt)
+            if res and res.text:
                 return res.text
-            except Exception as e:
-                last_err = e
-                if "503" in str(e) or "UNAVAILABLE" in str(e):
-                    time.sleep(1.5)
-                    continue
-                break
-    raise last_err
+        except Exception as e:
+            err_msg = str(e)
+            if "404" in err_msg:
+                continue
+            if "503" in err_msg or "429" in err_msg or "UNAVAILABLE" in err_msg:
+                time.sleep(1)
+                continue
+            break
+
+    backups = {
+        "English": (
+            "**Agronomic Guidance (Offline Knowledge Base):**\n"
+            "- **Balanced Nutrition:** Apply Nitrogen (N) in 2–3 split doses rather than all at once to prevent leaching.\n"
+            "- **Soil pH Management:** Keep soil pH between **6.0 and 7.5** for optimal nutrient absorption; apply agricultural lime if acidic (< 6.0) or gypsum/organic compost if alkaline (> 8.0).\n"
+            "- **Irrigation:** Maintain consistent moisture during flowering and grain-filling stages while ensuring proper field drainage."
+        ),
+        "हिंदी (Hindi)": (
+            "**कृषि विशेषज्ञ सलाह (ऑफ़लाइन ज्ञान आधार):**\n"
+            "- **संतुलित उर्वरक:** नाइट्रोजन (N) को एक साथ डालने के बजाय 2–3 किस्तों में दें ताकि पोषक तत्व मिट्टी में बने रहें।\n"
+            "- **मिट्टी का pH सुधार:** बेहतर पैदावार के लिए मिट्टी का pH **6.0 से 7.5** के बीच रखें; अम्लीय मिट्टी (< 6.0) में चूना और क्षारीय मिट्टी (> 8.0) में जिप्सम व गोबर की खाद डालें।\n"
+            "- **सिंचाई प्रबंधन:** फूल आने और दाना भरने की अवस्था में खेत में उचित नमी बनाए रखें और जलभराव से बचें।"
+        ),
+        "मराठी (Marathi)": (
+            "**कृषी तज्ञ सल्ला (ऑफलाइन ज्ञान भांडार):**\n"
+            "- **संतुलित खत व्यवस्थापन:** नायट्रोजन (N) एकदम न देता २–३ हप्त्यांत विभागून द्यावे, ज्यामुळे पिकाला पूर्ण पोषण मिळते.\n"
+            "- **मातीचा सामू (pH) सुधारणा:** चांगल्या उत्पादनासाठी मातीचा pH **६.० ते ७.५** दरम्यान ठेवावा; आम्लयुक्त जमिनीसाठी (< ६.०) चुना आणि क्षारयुक्त जमिनीसाठी (> ८.०) जिप्सम व सेंद्रिय खताचा वापर करावा.\n"
+            "- **पाणी व्यवस्थापन:** पीक फुलोऱ्यात असताना आणि दाणे भरताना शेतात योग्य ओलावा टिकवून ठेवावा."
+        ),
+    }
+    return backups.get(lang, backups["English"])
 
 # --- Load Artifacts ---
 @st.cache_resource
@@ -318,86 +353,14 @@ with tab1:
 
         st.markdown(f"### {T['ai_header']}")
         if api_key:
-            with st.spinner("..."):
-                try:
-                    prompt = f"""
-                    You are a practical agricultural extension officer helping a farmer.
-                    LANGUAGE INSTRUCTION: {T['lang_rule']}
-                    Use simple, clear bullet points.
+            with st.spinner("Generating farmer advice..."):
+                prompt = f"""
+                You are a practical agricultural extension officer helping a farmer.
+                LANGUAGE INSTRUCTION: {T['lang_rule']}
+                Use simple, clear bullet points.
 
-                    Farmer's Soil & Climate Readings:
-                    - N: {n}, P: {p}, K: {k}, pH: {ph}, Temp: {temperature}°C, Humidity: {humidity}%, Rainfall: {rainfall} mm
-                    - Recommended Crop: {consensus_crop.upper()} ({agreement_count}/3 models agree)
+                Farmer's Soil & Climate Readings:
+                - N: {n}, P: {p}, K: {k}, pH: {ph}, Temp: {temperature}°C, Humidity: {humidity}%, Rainfall: {rainfall} mm
+                - Recommended Crop: {consensus_crop.upper()} ({agreement_count}/3 models agree)
 
-                    Give:
-                    1. Why {consensus_crop} fits these readings (2 short sentences).
-                    2. Soil & Fertilizer Action Plan based on N, P, K, and pH.
-                    3. Irrigation & Crop Care Tip.
-                    """
-                    advice_text = ask_gemini_with_fallback(api_key, prompt)
-                    st.info(advice_text)
-                except Exception as e:
-                    st.warning(f"AI Advisor temporarily busy: {e}")
-
-# ================= TAB 2: AI FARMING ASSISTANT CHAT =================
-with tab2:
-    st.subheader(T["chat_header"])
-    st.markdown(T["chat_sub"])
-
-    if "chat_history" not in st.session_state or st.session_state.get("last_lang") != language:
-        st.session_state.last_lang = language
-        st.session_state.chat_history = [
-            {"role": "assistant", "content": T["greeting"]}
-        ]
-
-    for msg in st.session_state.chat_history:
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-
-    user_q = st.chat_input(T["chat_placeholder"])
-    if user_q:
-        st.session_state.chat_history.append({"role": "user", "content": user_q})
-        with st.chat_message("user"):
-            st.markdown(user_q)
-
-        with st.chat_message("assistant"):
-            if not api_key:
-                reply = "Please add your Gemini API Key in the left sidebar."
-                st.warning(reply)
-            else:
-                try:
-                    chat_prompt = (
-                        f"You are a helpful agricultural assistant for farmers. "
-                        f"LANGUAGE INSTRUCTION: {T['lang_rule']} "
-                        f"Give practical farming steps in clear bullet points. Question: {user_q}"
-                    )
-                    reply = ask_gemini_with_fallback(api_key, chat_prompt)
-                    st.markdown(reply)
-                except Exception as e:
-                    reply = f"AI service temporarily busy, please retry in a few seconds: {e}"
-                    st.error(reply)
-            st.session_state.chat_history.append({"role": "assistant", "content": reply})
-
-# ================= TAB 3: MODEL BENCHMARK & RESEARCH =================
-with tab3:
-    st.subheader("Stratified 5-Fold Cross-Validation Benchmark (2,200 Samples, 22 Crops)")
-    st.dataframe(results_df, use_container_width=True, hide_index=True)
-
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.subheader("Feature Importance (Random Forest)")
-        features = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
-        importances = models["Random Forest"].feature_importances_
-        fi_df = pd.DataFrame({"Feature": features, "Importance": importances}).sort_values(by="Importance")
-
-        fig, ax = plt.subplots(figsize=(6, 3.8))
-        ax.barh(fi_df["Feature"], fi_df["Importance"], color="#2e7d32")
-        ax.set_xlabel("Relative Importance Score")
-        st.pyplot(fig)
-
-    with col_b:
-        if dataset_df is not None:
-            st.subheader("Crop Profile Lookup (Dataset Explorer)")
-            selected_crop = st.selectbox("Inspect Ideal Conditions for Crop:", sorted(dataset_df["label"].unique()))
-            crop_stats = dataset_df[dataset_df["label"] == selected_crop].drop(columns=["label"]).agg(["min", "mean", "max"]).round(2)
-            st.dataframe(crop_stats, use_container_width=True)
+                Give:
