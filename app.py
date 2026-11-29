@@ -364,3 +364,69 @@ with tab1:
                 - Recommended Crop: {consensus_crop.upper()} ({agreement_count}/3 models agree)
 
                 Give:
+                1. Why {consensus_crop} fits these readings (2 short sentences).
+                2. Soil & Fertilizer Action Plan based on N, P, K, and pH.
+                3. Irrigation & Crop Care Tip.
+                """
+                advice_text = ask_gemini_with_fallback(api_key, prompt, language)
+                st.info(advice_text)
+
+# ================= TAB 2: AI FARMING ASSISTANT CHAT =================
+with tab2:
+    st.subheader(T["chat_header"])
+    st.markdown(T["chat_sub"])
+
+    if "chat_history" not in st.session_state or st.session_state.get("last_lang") != language:
+        st.session_state.last_lang = language
+        st.session_state.chat_history = [
+            {"role": "assistant", "content": T["greeting"]}
+        ]
+
+    for msg in st.session_state.chat_history:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    user_q = st.chat_input(T["chat_placeholder"])
+    if user_q:
+        st.session_state.chat_history.append({"role": "user", "content": user_q})
+        with st.chat_message("user"):
+            st.markdown(user_q)
+
+        with st.chat_message("assistant"):
+            if not api_key:
+                reply = "Please add your Gemini API Key in the left sidebar."
+                st.warning(reply)
+            else:
+                with st.spinner("..."):
+                    chat_prompt = (
+                        f"You are a helpful agricultural assistant for farmers. "
+                        f"LANGUAGE INSTRUCTION: {T['lang_rule']} "
+                        f"Give practical farming steps in clear bullet points. Question: {user_q}"
+                    )
+                    reply = ask_gemini_with_fallback(api_key, chat_prompt, language)
+                    st.markdown(reply)
+            st.session_state.chat_history.append({"role": "assistant", "content": reply})
+
+# ================= TAB 3: MODEL BENCHMARK & RESEARCH =================
+with tab3:
+    st.subheader("Stratified 5-Fold Cross-Validation Benchmark (2,200 Samples, 22 Crops)")
+    st.dataframe(results_df, use_container_width=True, hide_index=True)
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.subheader("Feature Importance (Random Forest)")
+        features = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
+        importances = models["Random Forest"].feature_importances_
+        fi_df = pd.DataFrame({"Feature": features, "Importance": importances}).sort_values(by="Importance")
+
+        fig, ax = plt.subplots(figsize=(6, 3.8))
+        ax.barh(fi_df["Feature"], fi_df["Importance"], color="#2e7d32")
+        ax.set_xlabel("Relative Importance Score")
+        st.pyplot(fig)
+
+    with col_b:
+        if dataset_df is not None:
+            st.subheader("Crop Profile Lookup (Dataset Explorer)")
+            selected_crop = st.selectbox("Inspect Ideal Conditions for Crop:", sorted(dataset_df["label"].unique()))
+            crop_stats = dataset_df[dataset_df["label"] == selected_crop].drop(columns=["label"]).agg(["min", "mean", "max"]).round(2)
+            st.dataframe(crop_stats, use_container_width=True)
