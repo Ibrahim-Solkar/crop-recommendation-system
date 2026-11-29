@@ -46,6 +46,18 @@ PRESETS = {
     "⛰️ Cool Hill / Orchard Soil": (24.0, 128.0, 196.0, 22.0, 92.0, 5.8, 112.0),
 }
 
+GREETINGS = {
+    "Simple English": "Namaste! I am your AI Farming Assistant. Ask me anything about soil nutrients, crop selection, fertilizers, or how to read your Soil Health Card.",
+    "Hindi (हिंदी)": "नमस्ते! मैं आपका AI कृषि सहायक हूँ। आप मुझसे मिट्टी के पोषक तत्वों (NPK), फसल चुनाव, खाद या सिंचाई के बारे में कोई भी सवाल पूछ सकते हैं।",
+    "Marathi (मराठी)": "नमस्कार! मी तुमचा AI कृषी सहाय्यक आहे. तुम्ही मला मातीतील अन्नद्रव्ये (NPK), पीक निवड, खते किंवा पाणी व्यवस्थापनाबद्दल कोणताही प्रश्न विचारू शकता.",
+}
+
+LANGUAGE_RULES = {
+    "Simple English": "Respond strictly in simple, everyday English.",
+    "Hindi (हिंदी)": "Respond strictly in Hindi (Devanagari script, हिंदी). Even if the user types in Hinglish (Roman script), write your full answer in clear, natural Hindi.",
+    "Marathi (मराठी)": "Respond strictly in Marathi (Devanagari script, मराठी). Even if the user types in Roman Marathi, write your full answer in clear, natural Marathi.",
+}
+
 # --- Header ---
 st.title("🌾 Smart Kisan: AI Crop Recommendation & Farming Advisor")
 st.markdown(
@@ -56,7 +68,6 @@ st.markdown(
 # --- Sidebar: AI Key & Quick Help ---
 with st.sidebar:
     st.header("🤖 AI Advisor Settings")
-    # Uses Streamlit Cloud Secret if configured, otherwise lets user paste a free Gemini API key
     api_key = st.secrets.get("GEMINI_API_KEY", "") if "GEMINI_API_KEY" in st.secrets else ""
     if not api_key:
         api_key = st.text_input(
@@ -117,7 +128,6 @@ with tab1:
             columns=["N", "P", "K", "temperature", "humidity", "ph", "rainfall"],
         )
 
-        # Evaluate all 3 models
         model_rows = []
         votes = []
         for m_name, m_obj in models.items():
@@ -132,7 +142,6 @@ with tab1:
                 "Confidence (%)": conf,
             })
 
-        # Majority consensus crop
         consensus_crop = max(set(votes), key=votes.count)
         agreement_count = votes.count(consensus_crop)
 
@@ -148,7 +157,6 @@ with tab1:
             st.markdown("#### 🤖 Comparison Across All 3 ML Models")
             st.dataframe(pd.DataFrame(model_rows), use_container_width=True, hide_index=True)
 
-            # Top-3 probabilities from Random Forest
             rf_probs = models["Random Forest"].predict_proba(input_df)[0]
             top3_idx = np.argsort(rf_probs)[::-1][:3]
             st.markdown("#### 🥈 Alternative Crop Options (Random Forest)")
@@ -183,7 +191,6 @@ with tab1:
                     })
                 st.dataframe(pd.DataFrame(gap_rows), use_container_width=True, hide_index=True)
 
-        # AI Agronomist Tailored Recommendation
         st.markdown("### 🧠 AI Agronomist Practical Advice")
         if api_key:
             with st.spinner("Generating farmer-friendly cultivation and fertilizer advice..."):
@@ -191,7 +198,8 @@ with tab1:
                     client = genai.Client(api_key=api_key)
                     prompt = f"""
                     You are a friendly, practical agricultural extension officer helping a farmer.
-                    Write your response in {language} using simple, clear bullet points without heavy jargon.
+                    LANGUAGE INSTRUCTION: {LANGUAGE_RULES[language]}
+                    Use simple, clear bullet points without heavy scientific jargon.
 
                     Farmer's Soil & Climate Readings:
                     - Nitrogen (N): {n} kg/ha, Phosphorus (P): {p} kg/ha, Potassium (K): {k} kg/ha
@@ -222,19 +230,17 @@ with tab2:
     st.subheader("💬 Ask the AI Farming Assistant")
     st.markdown("Ask any question about fertilizers, pest prevention, soil pH correction, or how to use this tool.")
 
-    if "chat_history" not in st.session_state:
+    if "chat_history" not in st.session_state or st.session_state.get("last_lang") != language:
+        st.session_state.last_lang = language
         st.session_state.chat_history = [
-            {
-                "role": "assistant",
-                "content": "Namaste! I am your AI Farming Assistant. Ask me anything about soil nutrients, crop selection, fertilizers, or how to read your Soil Health Card.",
-            }
+            {"role": "assistant", "content": GREETINGS[language]}
         ]
 
     for msg in st.session_state.chat_history:
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
 
-    user_q = st.chat_input("Type your farming question here (e.g., 'How do I reduce high soil acidity?')...")
+    user_q = st.chat_input("Type your farming question here (e.g., 'rice ke liye kitna paani ki zarurat hai')...")
     if user_q:
         st.session_state.chat_history.append({"role": "user", "content": user_q})
         with st.chat_message("user"):
@@ -248,10 +254,11 @@ with tab2:
                 try:
                     client = genai.Client(api_key=api_key)
                     chat_prompt = (
-                        f"You are a helpful agricultural assistant for farmers. Answer clearly in {language} "
-                        f"with practical, safe farming steps. Question: {user_q}"
+                        f"You are a helpful agricultural assistant for farmers. "
+                        f"LANGUAGE INSTRUCTION: {LANGUAGE_RULES[language]} "
+                        f"Give practical, safe farming steps in clear bullet points. Question: {user_q}"
                     )
-                    res = client.models.generate_content(model="gemini-2.5-flash", contents=chat_prompt)
+                    res = client.models.generate_content(model="gemini-3.8-flash", contents=chat_prompt)
                     reply = res.text
                     st.markdown(reply)
                 except Exception as e:
