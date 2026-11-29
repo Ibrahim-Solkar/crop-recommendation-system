@@ -1,83 +1,284 @@
+import os
 import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
+from google import genai
 
 st.set_page_config(
-    page_title="Crop Recommendation System",
-    page_icon="🌱",
+    page_title="Smart Kisan — Crop & AI Advisory",
+    page_icon="🌾",
     layout="wide",
 )
 
-# Load trained model artifacts
+# --- Load Artifacts ---
 @st.cache_resource
 def load_artifacts():
-    model = joblib.load("models/best_crop_model.joblib")
-    encoder = joblib.load("models/label_encoder.joblib")
-    results = pd.read_csv("models/baseline_results.csv")
-    return model, encoder, results
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    model_dir = os.path.join(base_dir, "models")
+    if not os.path.exists(os.path.join(model_dir, "rf_model.joblib")):
+        model_dir = base_dir
 
-model, label_encoder, results_df = load_artifacts()
+    data_dir = os.path.join(base_dir, "data")
+    csv_path = os.path.join(data_dir, "Crop_recommendation.csv")
+    if not os.path.exists(csv_path):
+        csv_path = os.path.join(base_dir, "Crop_recommendation.csv")
 
-st.title("🌱 Intelligent Crop Recommendation System")
+    models = {
+        "Random Forest": joblib.load(os.path.join(model_dir, "rf_model.joblib")),
+        "XGBoost": joblib.load(os.path.join(model_dir, "xgb_model.joblib")),
+        "SVM (RBF Kernel)": joblib.load(os.path.join(model_dir, "svm_model.joblib")),
+    }
+    encoder = joblib.load(os.path.join(model_dir, "label_encoder.joblib"))
+    results = pd.read_csv(os.path.join(model_dir, "baseline_results.csv"))
+    df = pd.read_csv(csv_path) if os.path.exists(csv_path) else None
+    return models, encoder, results, df
+
+models, label_encoder, results_df, dataset_df = load_artifacts()
+
+# --- Farmer-Friendly Soil Presets ---
+PRESETS = {
+    "Custom Input (Adjust Sliders)": (90.0, 42.0, 43.0, 21.0, 82.0, 6.5, 203.0),
+    "🌧️ Wet Monsoon Lowland (High Rainfall)": (85.0, 58.0, 41.0, 22.0, 80.0, 7.0, 226.0),
+    "☀️ Dry Semi-Arid Plot (Low Rainfall)": (40.0, 72.0, 77.0, 17.0, 17.0, 7.5, 80.0),
+    "🌱 Balanced Black Cotton Soil": (118.0, 46.0, 20.0, 24.0, 80.0, 6.8, 80.0),
+    "⛰️ Cool Hill / Orchard Soil": (24.0, 128.0, 196.0, 22.0, 92.0, 5.8, 112.0),
+}
+
+# --- Header ---
+st.title("🌾 Smart Kisan: AI Crop Recommendation & Farming Advisor")
 st.markdown(
-    "Predict the optimal crop based on soil macronutrients (**N, P, K**), "
-    "acidity (**pH**), and local climate (**Temperature, Humidity, Rainfall**)."
+    "Enter your farm's **Soil Health Card** values and local weather to compare predictions across **3 Machine Learning models** "
+    "and get plain-language advice from our **AI Agronomist**."
 )
 
-tab1, tab2 = st.tabs(["🔍 Crop Predictor", "📊 Model Performance & Insights"])
+# --- Sidebar: AI Key & Quick Help ---
+with st.sidebar:
+    st.header("🤖 AI Advisor Settings")
+    # Uses Streamlit Cloud Secret if configured, otherwise lets user paste a free Gemini API key
+    api_key = st.secrets.get("GEMINI_API_KEY", "") if "GEMINI_API_KEY" in st.secrets else ""
+    if not api_key:
+        api_key = st.text_input(
+            "Enter Gemini API Key (for AI Advice)",
+            type="password",
+            help="Get a free key from Google AI Studio (aistudio.google.com) or add GEMINI_API_KEY to Streamlit Secrets.",
+        )
 
+    language = st.selectbox(
+        "Preferred Language for AI Advice",
+        ["Simple English", "Hindi (हिंदी)", "Marathi (मराठी)"],
+    )
+
+    st.divider()
+    st.subheader("📖 Quick Soil Guide for Farmers")
+    st.markdown(
+        "- **Nitrogen (N):** Helps leaf and stem growth.\n"
+        "- **Phosphorus (P):** Builds strong roots and flowers.\n"
+        "- **Potassium (K):** Improves disease resistance and grain quality.\n"
+        "- **Soil pH:** Below 6.0 is acidic; 6.5–7.5 is neutral (best for most crops); above 8.0 is alkaline."
+    )
+
+# --- Main Tabs ---
+tab1, tab2, tab3 = st.tabs([
+    "🌱 Crop Advisor & AI Suggestions",
+    "💬 Ask AI Farming Assistant",
+    "📊 3-Model Benchmark & Research Data",
+])
+
+# ================= TAB 1: FARMER CROP ADVISOR =================
 with tab1:
-    st.subheader("Enter Soil & Weather Parameters")
-    col1, col2, col3 = st.columns(3)
+    preset_choice = st.selectbox(
+        "Quick Fill Sample Farm Condition (or choose Custom Input):",
+        list(PRESETS.keys()),
+    )
+    def_n, def_p, def_k, def_temp, def_hum, def_ph, def_rain = PRESETS[preset_choice]
 
+    col1, col2, col3 = st.columns(3)
     with col1:
-        n = st.number_input("Nitrogen (N) [kg/ha]", min_value=0.0, max_value=140.0, value=90.0, step=1.0)
-        p = st.number_input("Phosphorus (P) [kg/ha]", min_value=5.0, max_value=145.0, value=42.0, step=1.0)
-        k = st.number_input("Potassium (K) [kg/ha]", min_value=5.0, max_value=205.0, value=43.0, step=1.0)
+        st.markdown("#### 🧪 Soil Nutrients (kg/ha)")
+        n = st.slider("Nitrogen (N) — Leaf Growth", 0.0, 140.0, def_n, 1.0)
+        p = st.slider("Phosphorus (P) — Root Strength", 5.0, 145.0, def_p, 1.0)
+        k = st.slider("Potassium (K) — Crop Immunity", 5.0, 205.0, def_k, 1.0)
 
     with col2:
-        temperature = st.number_input("Temperature [°C]", min_value=8.0, max_value=44.0, value=21.0, step=0.5)
-        humidity = st.number_input("Relative Humidity [%]", min_value=14.0, max_value=100.0, value=82.0, step=1.0)
+        st.markdown("#### 🌦️ Local Weather")
+        temperature = st.slider("Temperature (°C)", 8.0, 44.0, def_temp, 0.5)
+        humidity = st.slider("Air Humidity (%)", 14.0, 100.0, def_hum, 1.0)
 
     with col3:
-        ph = st.number_input("Soil pH", min_value=3.5, max_value=10.0, value=6.5, step=0.1)
-        rainfall = st.number_input("Rainfall [mm]", min_value=20.0, max_value=300.0, value=203.0, step=1.0)
+        st.markdown("#### 💧 Soil Acidity & Water")
+        ph = st.slider("Soil pH (Acidity / Alkalinity)", 3.5, 10.0, def_ph, 0.1)
+        rainfall = st.slider("Seasonal Rainfall (mm)", 20.0, 300.0, def_rain, 1.0)
 
-    if st.button("Recommend Best Crop", type="primary"):
+    if st.button("🚜 Find Best Crop & Get AI Farming Plan", type="primary", use_container_width=True):
         input_df = pd.DataFrame(
             [[n, p, k, temperature, humidity, ph, rainfall]],
             columns=["N", "P", "K", "temperature", "humidity", "ph", "rainfall"],
         )
 
-        # Get probabilities for all 22 crops
-        probs = model.predict_proba(input_df)[0]
-        top3_idx = np.argsort(probs)[::-1][:3]
-        top3_crops = label_encoder.inverse_transform(top3_idx)
-        top3_scores = probs[top3_idx] * 100
+        # Evaluate all 3 models
+        model_rows = []
+        votes = []
+        for m_name, m_obj in models.items():
+            probs = m_obj.predict_proba(input_df)[0]
+            best_idx = int(np.argmax(probs))
+            crop_name = label_encoder.inverse_transform([best_idx])[0]
+            conf = round(float(probs[best_idx]) * 100, 2)
+            votes.append(crop_name)
+            model_rows.append({
+                "Algorithm": m_name,
+                "Recommended Crop": crop_name.capitalize(),
+                "Confidence (%)": conf,
+            })
 
-        st.success(f"### Recommended Crop: **{top3_crops[0].upper()}** ({top3_scores[0]:.1f}% confidence)")
+        # Majority consensus crop
+        consensus_crop = max(set(votes), key=votes.count)
+        agreement_count = votes.count(consensus_crop)
 
-        st.write("**Top 3 Candidate Crops:**")
-        top3_df = pd.DataFrame({
-            "Rank": ["1st", "2nd", "3rd"],
-            "Crop": [c.capitalize() for c in top3_crops],
-            "Confidence (%)": [round(s, 2) for s in top3_scores],
-        })
-        st.dataframe(top3_df, use_container_width=True, hide_index=True)
+        st.divider()
+        st.success(
+            f"### ✅ Recommended Crop: **{consensus_crop.upper()}** "
+            f"({agreement_count}/3 ML Models Agree)"
+        )
 
+        res_col1, res_col2 = st.columns([1.1, 1.2])
+
+        with res_col1:
+            st.markdown("#### 🤖 Comparison Across All 3 ML Models")
+            st.dataframe(pd.DataFrame(model_rows), use_container_width=True, hide_index=True)
+
+            # Top-3 probabilities from Random Forest
+            rf_probs = models["Random Forest"].predict_proba(input_df)[0]
+            top3_idx = np.argsort(rf_probs)[::-1][:3]
+            st.markdown("#### 🥈 Alternative Crop Options (Random Forest)")
+            alt_df = pd.DataFrame({
+                "Rank": ["1st Choice", "2nd Alternative", "3rd Alternative"],
+                "Crop": [label_encoder.inverse_transform([i])[0].capitalize() for i in top3_idx],
+                "Suitability Score (%)": [round(float(rf_probs[i]) * 100, 1) for i in top3_idx],
+            })
+            st.dataframe(alt_df, use_container_width=True, hide_index=True)
+
+        with res_col2:
+            if dataset_df is not None:
+                st.markdown(f"#### 📋 Soil Health Check vs. Ideal **{consensus_crop.capitalize()}** Profile")
+                ideal = dataset_df[dataset_df["label"] == consensus_crop].drop(columns=["label"]).mean()
+                user_vals = {"N": n, "P": p, "K": k, "temperature": temperature, "humidity": humidity, "ph": ph, "rainfall": rainfall}
+                gap_rows = []
+                for feat in ["N", "P", "K", "ph", "rainfall"]:
+                    u_val = user_vals[feat]
+                    i_val = ideal[feat]
+                    diff = u_val - i_val
+                    if abs(diff) <= 0.2 * max(i_val, 1):
+                        status = "✅ Optimal"
+                    elif diff < 0:
+                        status = "⚠️ Low (Needs Supplement)"
+                    else:
+                        status = "ℹ️ High"
+                    gap_rows.append({
+                        "Parameter": feat.upper(),
+                        "Your Farm": round(u_val, 1),
+                        "Ideal Avg": round(i_val, 1),
+                        "Status": status,
+                    })
+                st.dataframe(pd.DataFrame(gap_rows), use_container_width=True, hide_index=True)
+
+        # AI Agronomist Tailored Recommendation
+        st.markdown("### 🧠 AI Agronomist Practical Advice")
+        if api_key:
+            with st.spinner("Generating farmer-friendly cultivation and fertilizer advice..."):
+                try:
+                    client = genai.Client(api_key=api_key)
+                    prompt = f"""
+                    You are a friendly, practical agricultural extension officer helping a farmer.
+                    Write your response in {language} using simple, clear bullet points without heavy jargon.
+
+                    Farmer's Soil & Climate Readings:
+                    - Nitrogen (N): {n} kg/ha, Phosphorus (P): {p} kg/ha, Potassium (K): {k} kg/ha
+                    - Soil pH: {ph}
+                    - Temperature: {temperature} °C, Humidity: {humidity}%, Rainfall: {rainfall} mm
+                    - Machine Learning Consensus Crop: {consensus_crop.upper()} (agreed by {agreement_count}/3 models)
+
+                    Provide:
+                    1. Why {consensus_crop} fits these soil and weather readings (2 short sentences).
+                    2. Soil & Fertilizer Action Plan (what to add or adjust based on N, P, K, and pH).
+                    3. Water & Crop Care Tip for this rainfall/temperature level.
+                    """
+                    response = client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=prompt,
+                    )
+                    st.info(response.text)
+                except Exception as e:
+                    st.warning(f"Could not connect to AI Advisor: {e}")
+        else:
+            st.info(
+                "💡 **Tip:** Enter a free Gemini API key in the left sidebar to automatically generate customized fertilizer, "
+                "irrigation, and sowing instructions in English, Hindi, or Marathi for your farm."
+            )
+
+# ================= TAB 2: AI FARMING ASSISTANT CHAT =================
 with tab2:
-    st.subheader("Stratified 5-Fold Cross-Validation Results")
+    st.subheader("💬 Ask the AI Farming Assistant")
+    st.markdown("Ask any question about fertilizers, pest prevention, soil pH correction, or how to use this tool.")
+
+    if "chat_history" not in st.session_state:
+        st.session_state.chat_history = [
+            {
+                "role": "assistant",
+                "content": "Namaste! I am your AI Farming Assistant. Ask me anything about soil nutrients, crop selection, fertilizers, or how to read your Soil Health Card.",
+            }
+        ]
+
+    for msg in st.session_state.chat_history:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    user_q = st.chat_input("Type your farming question here (e.g., 'How do I reduce high soil acidity?')...")
+    if user_q:
+        st.session_state.chat_history.append({"role": "user", "content": user_q})
+        with st.chat_message("user"):
+            st.markdown(user_q)
+
+        with st.chat_message("assistant"):
+            if not api_key:
+                reply = "Please add your Gemini API Key in the left sidebar so I can answer your farming questions."
+                st.warning(reply)
+            else:
+                try:
+                    client = genai.Client(api_key=api_key)
+                    chat_prompt = (
+                        f"You are a helpful agricultural assistant for farmers. Answer clearly in {language} "
+                        f"with practical, safe farming steps. Question: {user_q}"
+                    )
+                    res = client.models.generate_content(model="gemini-2.5-flash", contents=chat_prompt)
+                    reply = res.text
+                    st.markdown(reply)
+                except Exception as e:
+                    reply = f"Error reaching AI service: {e}"
+                    st.error(reply)
+            st.session_state.chat_history.append({"role": "assistant", "content": reply})
+
+# ================= TAB 3: MODEL BENCHMARK & RESEARCH =================
+with tab3:
+    st.subheader("Stratified 5-Fold Cross-Validation Benchmark (2,200 Samples, 22 Crops)")
     st.dataframe(results_df, use_container_width=True, hide_index=True)
 
-    st.subheader("Feature Importance (Random Forest)")
-    features = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
-    importances = model.feature_importances_
-    fi_df = pd.DataFrame({"Feature": features, "Importance": importances}).sort_values(by="Importance")
+    col_a, col_b = st.columns(2)
+    with col_a:
+        st.subheader("Feature Importance (Random Forest)")
+        features = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
+        importances = models["Random Forest"].feature_importances_
+        fi_df = pd.DataFrame({"Feature": features, "Importance": importances}).sort_values(by="Importance")
 
-    fig, ax = plt.subplots(figsize=(7, 3.5))
-    ax.barh(fi_df["Feature"], fi_df["Importance"], color="#2e7d32")
-    ax.set_xlabel("Relative Importance Score")
-    ax.set_title("Which Soil & Weather Factors Matter Most?")
-    st.pyplot(fig)
+        fig, ax = plt.subplots(figsize=(6, 3.8))
+        ax.barh(fi_df["Feature"], fi_df["Importance"], color="#2e7d32")
+        ax.set_xlabel("Relative Importance Score")
+        st.pyplot(fig)
+
+    with col_b:
+        if dataset_df is not None:
+            st.subheader("Crop Profile Lookup (Dataset Explorer)")
+            selected_crop = st.selectbox("Inspect Ideal Conditions for Crop:", sorted(dataset_df["label"].unique()))
+            crop_stats = dataset_df[dataset_df["label"] == selected_crop].drop(columns=["label"]).agg(["min", "mean", "max"]).round(2)
+            st.dataframe(crop_stats, use_container_width=True)
