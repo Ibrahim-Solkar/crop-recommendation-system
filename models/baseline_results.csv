@@ -1,4 +1,0 @@
-Model,Accuracy,Macro-F1,Macro-Precision,Macro-Recall,F1 Std Dev
-Random Forest,0.9955,0.9954,0.9957,0.9955,0.0032
-XGBoost,0.9927,0.9927,0.993,0.9927,0.0033
-SVM (RBF Kernel),0.9882,0.9881,0.9891,0.9882,0.0037
