@@ -144,55 +144,47 @@ CROP_TRANSLATIONS = {
 def translate_crop(crop_key, lang):
     return CROP_TRANSLATIONS.get(crop_key.lower(), {}).get(lang, crop_key.capitalize())
 
-# --- Smart Gemini Caller: Auto-Detects Active Models + Offline Backup ---
+# --- Fast, Timeout-Protected Gemini Caller (Never Hangs) ---
 def ask_gemini_with_fallback(api_key, prompt, lang="English"):
-    client = genai.Client(api_key=api_key)
+    clean_key = api_key.strip()
+    # Set a strict 10-second timeout so the UI never hangs
+    client = genai.Client(api_key=clean_key, http_options={"timeout": 10.0})
 
-    candidate_models = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"]
-    try:
-        live_models = [
-            m.name.replace("models/", "")
-            for m in client.models.list()
-            if "flash" in m.name.lower() and "image" not in m.name.lower()
-        ]
-        for lm in live_models:
-            if lm not in candidate_models:
-                candidate_models.insert(0, lm)
-    except Exception:
-        pass
+    # Try the active 2026 Flash models directly (no slow models.list() call)
+    candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-flash-lite"]
 
-    for model_id in candidate_models[:4]:
+    for model_id in candidate_models:
         try:
             res = client.models.generate_content(model=model_id, contents=prompt)
             if res and res.text:
                 return res.text
         except Exception as e:
             err_msg = str(e)
-            if "404" in err_msg:
-                continue
-            if "503" in err_msg or "429" in err_msg or "UNAVAILABLE" in err_msg:
-                time.sleep(1)
-                continue
-            break
+            # If the API key itself is invalid, tell the user immediately
+            if "API_KEY_INVALID" in err_msg or "400" in err_msg or "403" in err_msg:
+                return f"⚠️ Invalid Gemini API Key. Please check your key in Google AI Studio. ({err_msg})"
+            # Otherwise (503 busy / 404 model name / timeout), try the next model immediately
+            continue
 
+    # Instant offline fallback if all free-tier endpoints are busy
     backups = {
         "English": (
             "**Agronomic Guidance (Offline Knowledge Base):**\n"
-            "- **Balanced Nutrition:** Apply Nitrogen (N) in 2–3 split doses rather than all at once to prevent leaching.\n"
-            "- **Soil pH Management:** Keep soil pH between **6.0 and 7.5** for optimal nutrient absorption; apply agricultural lime if acidic (< 6.0) or gypsum/organic compost if alkaline (> 8.0).\n"
-            "- **Irrigation:** Maintain consistent moisture during flowering and grain-filling stages while ensuring proper field drainage."
+            "- **Water & Irrigation:** Rice requires standing water (5–7 cm) during vegetative growth and consistent moisture during grain filling, while pulses/millets need light, well-drained irrigation.\n"
+            "- **Balanced Fertilizer:** Apply Nitrogen (N) in 2–3 split doses alongside basal Phosphorus (P) and Potassium (K) based on your Soil Health Card.\n"
+            "- **Soil pH:** Keep pH between **6.0 and 7.5** (use agricultural lime if acidic `< 6.0`, or gypsum/compost if alkaline `> 8.0`)."
         ),
         "हिंदी (Hindi)": (
             "**कृषि विशेषज्ञ सलाह (ऑफ़लाइन ज्ञान आधार):**\n"
-            "- **संतुलित उर्वरक:** नाइट्रोजन (N) को एक साथ डालने के बजाय 2–3 किस्तों में दें ताकि पोषक तत्व मिट्टी में बने रहें।\n"
-            "- **मिट्टी का pH सुधार:** बेहतर पैदावार के लिए मिट्टी का pH **6.0 से 7.5** के बीच रखें; अम्लीय मिट्टी (< 6.0) में चूना और क्षारीय मिट्टी (> 8.0) में जिप्सम व गोबर की खाद डालें।\n"
-            "- **सिंचाई प्रबंधन:** फूल आने और दाना भरने की अवस्था में खेत में उचित नमी बनाए रखें और जलभराव से बचें।"
+            "- **सिंचाई प्रबंधन:** धान (चावल) की बढ़वार के समय खेत में 5–7 सेमी पानी बनाए रखें, जबकि दलहनी फसलों को हल्की और जल-निकासी वाली सिंचाई दें।\n"
+            "- **संतुलित उर्वरक:** मृदा स्वास्थ्य कार्ड के अनुसार बुवाई के समय फास्फोरस (P) व पोटाश (K) दें, और नाइट्रोजन (N) को 2–3 किस्तों में डालें।\n"
+            "- **मिट्टी का pH:** बेहतर उपज के लिए pH **6.0 से 7.5** के बीच रखें (अम्लीय मिट्टी में चूना और क्षारीय मिट्टी में जिप्सम डालें)।"
         ),
         "मराठी (Marathi)": (
             "**कृषी तज्ञ सल्ला (ऑफलाइन ज्ञान भांडार):**\n"
-            "- **संतुलित खत व्यवस्थापन:** नायट्रोजन (N) एकदम न देता २–३ हप्त्यांत विभागून द्यावे, ज्यामुळे पिकाला पूर्ण पोषण मिळते.\n"
-            "- **मातीचा सामू (pH) सुधारणा:** चांगल्या उत्पादनासाठी मातीचा pH **६.० ते ७.५** दरम्यान ठेवावा; आम्लयुक्त जमिनीसाठी (< ६.०) चुना आणि क्षारयुक्त जमिनीसाठी (> ८.०) जिप्सम व सेंद्रिय खताचा वापर करावा.\n"
-            "- **पाणी व्यवस्थापन:** पीक फुलोऱ्यात असताना आणि दाणे भरताना शेतात योग्य ओलावा टिकवून ठेवावा."
+            "- **पाणी व्यवस्थापन:** भात (तांदूळ) पिकाच्या वाढीच्या काळात शेतात ५–७ सेमी पाणी साठवून ठेवावे, तर कडधान्य पिकांना हलके व निचऱ्याचे पाणी द्यावे.\n"
+            "- **संतुलित खते:** मृदा आरोग्य पत्रिकेनुसार पेरणीच्या वेळी स्फुरद (P) आणि पालाश (K) द्यावे, तर नत्र (N) २–३ हप्त्यांत विभागून द्यावे.\n"
+            "- **मातीचा सामू (pH):** चांगल्या उत्पादनासाठी pH **६.० ते ७.५** दरम्यान ठेवावा (आम्लयुक्त जमिनीसाठी चुना व क्षारयुक्त जमिनीसाठी जिप्सम वापरावे)."
         ),
     }
     return backups.get(lang, backups["English"])
