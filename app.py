@@ -144,44 +144,53 @@ CROP_TRANSLATIONS = {
 def translate_crop(crop_key, lang):
     return CROP_TRANSLATIONS.get(crop_key.lower(), {}).get(lang, crop_key.capitalize())
 
-# --- Fast, Timeout-Protected Gemini Caller (Never Hangs) ---
+# --- Resilient Gemini Caller: 30-Second Patient Retry + Clear Server Notice ---
 def ask_gemini_with_fallback(api_key, prompt, lang="English"):
     clean_key = api_key.strip()
-    # Set a strict 10-second timeout so the UI never hangs
-    client = genai.Client(api_key=clean_key, http_options={"timeout": 10.0})
+    # 30,000 ms = 30 seconds timeout per request
+    client = genai.Client(api_key=clean_key, http_options={"timeout": 30000})
 
-    # Try the active 2026 Flash models directly (no slow models.list() call)
-    candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-flash-lite"]
+    candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-2.5-flash"]
+    start_time = time.time()
+    last_error = ""
 
-    for model_id in candidate_models:
-        try:
-            res = client.models.generate_content(model=model_id, contents=prompt)
-            if res and res.text:
-                return res.text
-        except Exception as e:
-            err_msg = str(e)
-            # If the API key itself is invalid, tell the user immediately
-            if "API_KEY_INVALID" in err_msg or "400" in err_msg or "403" in err_msg:
-                return f"⚠️ Invalid Gemini API Key. Please check your key in Google AI Studio. ({err_msg})"
-            # Otherwise (503 busy / 404 model name / timeout), try the next model immediately
-            continue
+    # Retry patiently for up to 30 seconds across available models
+    while (time.time() - start_time) < 30:
+        for model_id in candidate_models:
+            if (time.time() - start_time) >= 30:
+                break
+            try:
+                res = client.models.generate_content(model=model_id, contents=prompt)
+                if res and res.text:
+                    return res.text
+            except Exception as e:
+                last_error = str(e)
+                if "API_KEY_INVALID" in last_error or "403" in last_error:
+                    return f"⚠️ Invalid Gemini API Key. Please check your key in Google AI Studio. ({last_error})"
+                if "404" in last_error:
+                    continue  # Skip retired model IDs without waiting
+                # For 503 / 429 temporary overload, wait 3 seconds before retrying
+                time.sleep(3)
 
-    # Instant offline fallback if all free-tier endpoints are busy
+    # Clear server-busy notice + offline agronomic backup in the user's selected language
     backups = {
         "English": (
-            "**Agronomic Guidance (Offline Knowledge Base):**\n"
+            "⚠️ **The AI server is currently facing high traffic/a temporary problem. Please try again later for a more accurate, personalized response.**\n\n"
+            "In the meantime, here is general agronomic guidance:\n"
             "- **Water & Irrigation:** Rice requires standing water (5–7 cm) during vegetative growth and consistent moisture during grain filling, while pulses/millets need light, well-drained irrigation.\n"
             "- **Balanced Fertilizer:** Apply Nitrogen (N) in 2–3 split doses alongside basal Phosphorus (P) and Potassium (K) based on your Soil Health Card.\n"
             "- **Soil pH:** Keep pH between **6.0 and 7.5** (use agricultural lime if acidic `< 6.0`, or gypsum/compost if alkaline `> 8.0`)."
         ),
         "हिंदी (Hindi)": (
-            "**कृषि विशेषज्ञ सलाह (ऑफ़लाइन ज्ञान आधार):**\n"
+            "⚠️ **AI सर्वर में अभी अस्थायी समस्या / अधिक ट्रैफ़िक है। सटीक और व्यक्तिगत उत्तर के लिए कृपया थोड़ी देर बाद पुनः प्रयास करें।**\n\n"
+            "तब तक के लिए सामान्य कृषि सलाह:\n"
             "- **सिंचाई प्रबंधन:** धान (चावल) की बढ़वार के समय खेत में 5–7 सेमी पानी बनाए रखें, जबकि दलहनी फसलों को हल्की और जल-निकासी वाली सिंचाई दें।\n"
             "- **संतुलित उर्वरक:** मृदा स्वास्थ्य कार्ड के अनुसार बुवाई के समय फास्फोरस (P) व पोटाश (K) दें, और नाइट्रोजन (N) को 2–3 किस्तों में डालें।\n"
             "- **मिट्टी का pH:** बेहतर उपज के लिए pH **6.0 से 7.5** के बीच रखें (अम्लीय मिट्टी में चूना और क्षारीय मिट्टी में जिप्सम डालें)।"
         ),
         "मराठी (Marathi)": (
-            "**कृषी तज्ञ सल्ला (ऑफलाइन ज्ञान भांडार):**\n"
+            "⚠️ **AI सर्व्हरवर सध्या तात्पुरती तांत्रिक अडचण / जास्त ताण आहे. अधिक अचूक आणि वैयक्तिक उत्तरासाठी कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.**\n\n"
+            "तोपर्यंत सामान्य कृषी मार्गदर्शन:\n"
             "- **पाणी व्यवस्थापन:** भात (तांदूळ) पिकाच्या वाढीच्या काळात शेतात ५–७ सेमी पाणी साठवून ठेवावे, तर कडधान्य पिकांना हलके व निचऱ्याचे पाणी द्यावे.\n"
             "- **संतुलित खते:** मृदा आरोग्य पत्रिकेनुसार पेरणीच्या वेळी स्फुरद (P) आणि पालाश (K) द्यावे, तर नत्र (N) २–३ हप्त्यांत विभागून द्यावे.\n"
             "- **मातीचा सामू (pH):** चांगल्या उत्पादनासाठी pH **६.० ते ७.५** दरम्यान ठेवावा (आम्लयुक्त जमिनीसाठी चुना व क्षारयुक्त जमिनीसाठी जिप्सम वापरावे)."
