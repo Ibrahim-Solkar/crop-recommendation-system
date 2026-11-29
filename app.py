@@ -205,7 +205,7 @@ with tab1:
                     3. Water & Crop Care Tip for this rainfall/temperature level.
                     """
                     response = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model="gemini-3.8-flash",
                         contents=prompt,
                     )
                     st.info(response.text)
