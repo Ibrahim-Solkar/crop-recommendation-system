@@ -141,16 +141,16 @@ CROP_TRANSLATIONS = {
     "coffee": {"English": "Coffee", "हिंदी (Hindi)": "कॉफी (Coffee)", "मराठी (Marathi)": "कॉफी (Coffee)"},
 }
 
+
 def translate_crop(crop_key, lang):
     return CROP_TRANSLATIONS.get(crop_key.lower(), {}).get(lang, crop_key.capitalize())
+
 
 # --- Resilient Gemini Caller: 30-Second Patient Retry + Clear Server Notice ---
 def ask_gemini_with_fallback(api_key, prompt, lang="English"):
     clean_key = api_key.strip()
-    # 30,000 ms = 30 seconds timeout per request
     client = genai.Client(api_key=clean_key, http_options={"timeout": 30000})
 
-    # Verified working models from your live API key test
     candidate_models = [
         "gemini-3.6-flash",
         "gemini-3.5-flash-lite",
@@ -160,7 +160,6 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
     start_time = time.time()
     last_error = ""
 
-    # Retry patiently for up to 30 seconds across available models
     while (time.time() - start_time) < 30:
         for model_id in candidate_models:
             if (time.time() - start_time) >= 30:
@@ -174,11 +173,9 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
                 if "API_KEY_INVALID" in last_error or "403" in last_error:
                     return f"⚠️ Invalid Gemini API Key. Please check your key in Google AI Studio. ({last_error})"
                 if "404" in last_error:
-                    continue  # Skip retired model IDs without waiting
-                # For 503 / 429 temporary overload, wait 3 seconds before retrying
+                    continue
                 time.sleep(3)
 
-    # Clear server-busy notice + offline agronomic backup in the user's selected language
     backups = {
         "English": (
             "⚠️ **The AI server is currently facing high traffic/a temporary problem. Please try again later for a more accurate, personalized response.**\n\n"
@@ -204,13 +201,13 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
     }
     return backups.get(lang, backups["English"])
 
+
 # --- Load Artifacts ---
 @st.cache_resource
 def load_artifacts():
     base_dir = os.path.dirname(os.path.abspath(__file__))
     model_dir = os.path.join(base_dir, "models")
 
-    # Locate Crop_recommendation.csv anywhere in the repo (or download if absent)
     csv_path = None
     for root, _, files in os.walk(base_dir):
         if "Crop_recommendation.csv" in files:
@@ -269,7 +266,10 @@ def load_artifacts():
             "SVM (RBF Kernel)": svm,
         }
 
-    models, label_encoder, results_df, dataset_df = load_artifacts()
+    return models, encoder, results, df
+
+
+models, label_encoder, results_df, dataset_df = load_artifacts()
 
 # --- Top Government-Style Language Bar ---
 lang_col1, lang_col2 = st.columns([3, 1.3])
@@ -409,13 +409,13 @@ with tab1:
                 Use simple, clear bullet points.
 
                 Farmer's Soil & Climate Readings:
-                - N: {n}, P: {p}, K: {k}, pH: {ph}, Temp: {temperature}°C, Humidity: {humidity}%, Rainfall: {rainfall} mm
-                - Recommended Crop: {consensus_crop.upper()} ({agreement_count}/3 models agree)
+- N: {n}, P: {p}, K: {k}, pH: {ph}, Temp: {temperature}°C, Humidity: {humidity}%, Rainfall: {rainfall} mm
+- Recommended Crop: {consensus_crop.upper()} ({agreement_count}/3 models agree)
 
                 Give:
-                1. Why {consensus_crop} fits these readings (2 short sentences).
-                2. Soil & Fertilizer Action Plan based on N, P, K, and pH.
-                3. Irrigation & Crop Care Tip.
+1. Why {consensus_crop} fits these readings (2 short sentences).
+2. Soil & Fertilizer Action Plan based on N, P, K, and pH.
+3. Irrigation & Crop Care Tip.
                 """
                 advice_text = ask_gemini_with_fallback(api_key, prompt, language)
                 st.info(advice_text)
@@ -456,21 +456,18 @@ with tab2:
                     st.markdown(reply)
             st.session_state.chat_history.append({"role": "assistant", "content": reply})
 
-if results_df is None:
-    results_df = pd.DataFrame({
-        "Model": ["Random Forest (n=100)", "XGBoost (depth=6)", "SVM (RBF Kernel)"],
-        "Accuracy": [0.9955, 0.9927, 0.9882],
-        "Macro-F1": [0.9954, 0.9927, 0.9881],
-        "Macro-Precision": [0.9957, 0.9930, 0.9891],
-        "Macro-Recall": [0.9955, 0.9927, 0.9882],
-        "F1 Std Dev (±)": [0.0032, 0.0033, 0.0037],
-    })
-
-st.dataframe(results_df, use_container_width=True, hide_index=True)
-
 # ================= TAB 3: MODEL BENCHMARK & RESEARCH =================
 with tab3:
     st.subheader("Stratified 5-Fold Cross-Validation Benchmark (2,200 Samples, 22 Crops)")
+    if results_df is None:
+        results_df = pd.DataFrame({
+            "Model": ["Random Forest (n=100)", "XGBoost (depth=6)", "SVM (RBF Kernel)"],
+            "Accuracy": [0.9955, 0.9927, 0.9882],
+            "Macro-F1": [0.9954, 0.9927, 0.9881],
+            "Macro-Precision": [0.9957, 0.9930, 0.9891],
+            "Macro-Recall": [0.9955, 0.9927, 0.9882],
+            "F1 Std Dev (±)": [0.0032, 0.0033, 0.0037],
+        })
     st.dataframe(results_df, use_container_width=True, hide_index=True)
 
     col_a, col_b = st.columns(2)
