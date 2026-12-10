@@ -209,25 +209,67 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
 def load_artifacts():
     base_dir = os.path.dirname(os.path.abspath(__file__))
     model_dir = os.path.join(base_dir, "models")
-    if not os.path.exists(os.path.join(model_dir, "rf_model.joblib")):
-        model_dir = base_dir
 
-    data_dir = os.path.join(base_dir, "data")
-    csv_path = os.path.join(data_dir, "Crop_recommendation.csv")
-    if not os.path.exists(csv_path):
-        csv_path = os.path.join(base_dir, "Crop_recommendation.csv")
+    # Locate Crop_recommendation.csv anywhere in the repo (or download if absent)
+    csv_path = None
+    for root, _, files in os.walk(base_dir):
+        if "Crop_recommendation.csv" in files:
+            csv_path = os.path.join(root, "Crop_recommendation.csv")
+            break
 
-    models = {
-        "Random Forest": joblib.load(os.path.join(model_dir, "rf_model.joblib")),
-        "XGBoost": joblib.load(os.path.join(model_dir, "xgb_model.joblib")),
-        "SVM (RBF Kernel)": joblib.load(os.path.join(model_dir, "svm_model.joblib")),
-    }
-    encoder = joblib.load(os.path.join(model_dir, "label_encoder.joblib"))
-    results = pd.read_csv(os.path.join(model_dir, "baseline_results.csv"))
-    df = pd.read_csv(csv_path) if os.path.exists(csv_path) else None
+    if csv_path and os.path.exists(csv_path):
+        df = pd.read_csv(csv_path)
+    else:
+        fallback_url = (
+            "https://raw.githubusercontent.com/atharvaingle/"
+            "Crop-Recommendation-Dataset/master/Crop_recommendation.csv"
+        )
+        df = pd.read_csv(fallback_url)
+
+    results_path = os.path.join(model_dir, "model_comparison.csv")
+    if not os.path.exists(results_path):
+        results_path = os.path.join(base_dir, "model_comparison.csv")
+    results = pd.read_csv(results_path) if os.path.exists(results_path) else None
+
+    try:
+        models = {
+            "Random Forest": joblib.load(os.path.join(model_dir, "rf_model.joblib")),
+            "XGBoost": joblib.load(os.path.join(model_dir, "xgb_model.joblib")),
+            "SVM (RBF Kernel)": joblib.load(os.path.join(model_dir, "svm_model.joblib")),
+        }
+        encoder = joblib.load(os.path.join(model_dir, "label_encoder.joblib"))
+    except Exception:
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import LabelEncoder, StandardScaler
+        from sklearn.svm import SVC
+        from xgboost import XGBClassifier
+
+        feature_cols = ["N", "P", "K", "temperature", "humidity", "ph", "rainfall"]
+        X = df[feature_cols]
+        encoder = LabelEncoder()
+        y = encoder.fit_transform(df["label"])
+
+        rf = RandomForestClassifier(n_estimators=100, random_state=42).fit(X, y)
+        xgb = XGBClassifier(
+            n_estimators=100,
+            max_depth=6,
+            learning_rate=0.1,
+            random_state=42,
+            eval_metric="mlogloss",
+        ).fit(X, y)
+        svm = Pipeline([
+            ("scaler", StandardScaler()),
+            ("svm", SVC(kernel="rbf", C=10.0, probability=True, random_state=42)),
+        ]).fit(X, y)
+
+        models = {
+            "Random Forest": rf,
+            "XGBoost": xgb,
+            "SVM (RBF Kernel)": svm,
+        }
+
     return models, encoder, results, df
-
-models, label_encoder, results_df, dataset_df = load_artifacts()
 
 # --- Top Government-Style Language Bar ---
 lang_col1, lang_col2 = st.columns([3, 1.3])
