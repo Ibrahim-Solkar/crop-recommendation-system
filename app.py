@@ -205,23 +205,32 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
 # --- Load Artifacts ---
 @st.cache_resource
 def load_artifacts():
+    import io
+    import urllib.request
+
     base_dir = os.path.dirname(os.path.abspath(__file__))
     model_dir = os.path.join(base_dir, "models")
 
-    csv_path = None
-    for root, _, files in os.walk(base_dir):
-        if "Crop_recommendation.csv" in files:
-            csv_path = os.path.join(root, "Crop_recommendation.csv")
-            break
+    candidate_csvs = [
+        os.path.join(base_dir, "Crop_recommendation.csv"),
+        os.path.join(base_dir, "data", "Crop_recommendation.csv"),
+        os.path.join(model_dir, "Crop_recommendation.csv"),
+    ]
+    csv_path = next((p for p in candidate_csvs if os.path.exists(p)), None)
 
-    if csv_path and os.path.exists(csv_path):
+    df = None
+    if csv_path:
         df = pd.read_csv(csv_path)
     else:
         fallback_url = (
             "https://raw.githubusercontent.com/atharvaingle/"
             "Crop-Recommendation-Dataset/master/Crop_recommendation.csv"
         )
-        df = pd.read_csv(fallback_url)
+        try:
+            with urllib.request.urlopen(fallback_url, timeout=8) as resp:
+                df = pd.read_csv(io.BytesIO(resp.read()))
+        except Exception:
+            df = None
 
     results_path = os.path.join(model_dir, "model_comparison.csv")
     if not os.path.exists(results_path):
@@ -247,11 +256,13 @@ def load_artifacts():
         encoder = LabelEncoder()
         y = encoder.fit_transform(df["label"])
 
-        rf = RandomForestClassifier(n_estimators=100, random_state=42).fit(X, y)
+        rf = RandomForestClassifier(n_estimators=100, n_jobs=1, random_state=42).fit(X, y)
         xgb = XGBClassifier(
             n_estimators=100,
             max_depth=6,
             learning_rate=0.1,
+            n_jobs=1,
+            tree_method="hist",
             random_state=42,
             eval_metric="mlogloss",
         ).fit(X, y)
