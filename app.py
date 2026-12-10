@@ -147,22 +147,30 @@ def translate_crop(crop_key, lang):
 
 
 # --- Resilient Gemini Caller: 30-Second Patient Retry + Clear Server Notice ---
+# --- Resilient Gemini Caller: Instant Multi-Model Failover + Offline Backup ---
 def ask_gemini_with_fallback(api_key, prompt, lang="English"):
-    clean_key = api_key.strip()
-    client = genai.Client(api_key=clean_key, http_options={"timeout": 30000})
+    clean_key = api_key.strip().strip('"').strip("'")
+    client = genai.Client(api_key=clean_key)
 
+    # Active models verified on your API key (Flash + Gemma 4 pools)
     candidate_models = [
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
         "gemma-4-31b-it",
+        "gemma-4-26b-a4b-it",
     ]
     start_time = time.time()
     last_error = ""
 
-    while (time.time() - start_time) < 30:
+    # Try every candidate model immediately on pass 1; only pause between full rounds
+    for _ in range(3):
+        if (time.time() - start_time) >= 25:
+            break
         for model_id in candidate_models:
-            if (time.time() - start_time) >= 30:
+            if (time.time() - start_time) >= 25:
                 break
             try:
                 res = client.models.generate_content(model=model_id, contents=prompt)
@@ -170,11 +178,14 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
                     return res.text
             except Exception as e:
                 last_error = str(e)
-                if "API_KEY_INVALID" in last_error or "403" in last_error:
-                    return f"⚠️ Invalid Gemini API Key. Please check your key in Google AI Studio. ({last_error})"
-                if "404" in last_error:
-                    continue
-                time.sleep(3)
+                err_upper = last_error.upper()
+                if "API_KEY_INVALID" in err_upper or "API KEY NOT VALID" in err_upper or "403" in err_upper:
+                    return (
+                        "⚠️ **Invalid Gemini API Key.** Please check your key in Streamlit Secrets or the left sidebar.\n\n"
+                        f"`{last_error[:180]}`"
+                    )
+                continue  # Immediately try the next model without sleeping
+        time.sleep(2)
 
     backups = {
         "English": (
@@ -199,7 +210,10 @@ def ask_gemini_with_fallback(api_key, prompt, lang="English"):
             "- **मातीचा सामू (pH):** चांगल्या उत्पादनासाठी pH **६.० ते ७.५** दरम्यान ठेवावा (आम्लयुक्त जमिनीसाठी चुना व क्षारयुक्त जमिनीसाठी जिप्सम वापरावे)."
         ),
     }
-    return backups.get(lang, backups["English"])
+    msg = backups.get(lang, backups["English"])
+    if last_error:
+        msg += f"\n\n*Diagnostic info: `{last_error[:160]}`*"
+    return msg
 
 
 # --- Load Artifacts ---
