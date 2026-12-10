@@ -269,7 +269,7 @@ def load_artifacts():
             "SVM (RBF Kernel)": svm,
         }
 
-    return models, encoder, results, df
+    models, label_encoder, results_df, dataset_df = load_artifacts()
 
 # --- Top Government-Style Language Bar ---
 lang_col1, lang_col2 = st.columns([3, 1.3])
