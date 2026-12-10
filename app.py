@@ -313,20 +313,48 @@ with st.sidebar:
         "- **Soil pH:** 6.5–7.5 is neutral (ideal for most crops)."
     )
 
-PRESETS = {
-    "Custom Input": (90.0, 42.0, 43.0, 21.0, 82.0, 6.5, 203.0),
-    "🌧️ Wet Monsoon Lowland (Rice)": (85.0, 58.0, 41.0, 22.0, 80.0, 7.0, 226.0),
-    "☀️ Dry Semi-Arid Plot (Chickpea)": (40.0, 72.0, 77.0, 17.0, 17.0, 7.5, 80.0),
-    "🌱 Black Cotton Soil (Cotton)": (118.0, 46.0, 20.0, 24.0, 80.0, 6.8, 80.0),
-    "⛰️ Cool Hill Orchard (Apple)": (24.0, 128.0, 196.0, 22.0, 92.0, 5.8, 112.0),
+PRESET_VALUES = {
+    "custom": (90.0, 42.0, 43.0, 21.0, 82.0, 6.5, 203.0),
+    "rice": (85.0, 58.0, 41.0, 22.0, 80.0, 7.0, 226.0),
+    "chickpea": (40.0, 72.0, 77.0, 17.0, 17.0, 7.5, 80.0),
+    "cotton": (118.0, 46.0, 20.0, 24.0, 80.0, 6.8, 80.0),
+    "apple": (24.0, 128.0, 196.0, 22.0, 92.0, 5.8, 112.0),
+}
+
+PRESET_LABELS = {
+    "English": {
+        "custom": "Custom Input",
+        "rice": "🌧️ Wet Monsoon Lowland (Rice)",
+        "chickpea": "☀️ Dry Semi-Arid Plot (Chickpea)",
+        "cotton": "🌱 Black Cotton Soil (Cotton)",
+        "apple": "⛰️ Cool Hill Orchard (Apple)",
+    },
+    "हिंदी (Hindi)": {
+        "custom": "कस्टम इनपुट (स्वयं मान भरें)",
+        "rice": "🌧️ आर्द्र मानसून निचली भूमि (चावल / धान)",
+        "chickpea": "☀️ शुष्क अर्ध-शुष्क खेत (चना)",
+        "cotton": "🌱 काली कपास मिट्टी (कपास)",
+        "apple": "⛰️ ठंडा पहाड़ी बाग (सेब)",
+    },
+    "मराठी (Marathi)": {
+        "custom": "कस्टम इनपुट (स्वतः माहिती भरा)",
+        "rice": "🌧️ ओलसर मान्सून सखल जमीन (भात)",
+        "chickpea": "☀️ कोरडी अर्ध-कोरडवाहू जमीन (हरभरा)",
+        "cotton": "🌱 काळी कापूस मृदा (कापूस)",
+        "apple": "⛰️ थंड डोंगराळ फळबाग (सफरचंद)",
+    },
 }
 
 tab1, tab2, tab3 = st.tabs([T["tab1"], T["tab2"], T["tab3"]])
 
 # ================= TAB 1: FARMER CROP ADVISOR =================
 with tab1:
-    preset_choice = st.selectbox(T["preset_label"], list(PRESETS.keys()))
-    def_n, def_p, def_k, def_temp, def_hum, def_ph, def_rain = PRESETS[preset_choice]
+    preset_key = st.selectbox(
+        T["preset_label"],
+        options=list(PRESET_VALUES.keys()),
+        format_func=lambda k: PRESET_LABELS[language][k],
+    )
+    def_n, def_p, def_k, def_temp, def_hum, def_ph, def_rain = PRESET_VALUES[preset_key]
 
     col1, col2, col3 = st.columns(3)
     with col1:
